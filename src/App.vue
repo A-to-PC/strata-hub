@@ -194,7 +194,11 @@ input:focus { border-color: #2f6fed; }
 </style>
 
 <style scoped>
-.app { display: flex; flex-direction: column; height: 100%; }
+.app {
+  display: flex; flex-direction: column; height: 100%; box-sizing: border-box;
+  /* Android tablets/phones draw the app under the status and navigation bars; desktop insets are 0 */
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
 .tabs {
   display: flex; align-items: stretch; gap: 2px; padding: 6px 6px 0; background: #0b0d10;
   border-bottom: 1px solid #232833; overflow-x: auto; flex: none; user-select: none;

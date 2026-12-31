@@ -15,6 +15,8 @@ const loading = ref(false)
 const focus = ref<string | null>(null)
 const tick = ref(0)          // snapshot refresh for "adaptive" cameras
 const broken = ref<Record<string, number>>({})
+const cycle = ref(false)     // one camera at a time, next every 10 s
+let cycleTimer: number | undefined
 
 async function load() {
   loading.value = true
@@ -69,6 +71,29 @@ function transform(c: Camera) {
   return parts.join(' ')
 }
 
+function nextCamera() {
+  if (!tiles.value.length) return
+  const i = tiles.value.findIndex((t) => t.key === focus.value)
+  focus.value = tiles.value[(i + 1) % tiles.value.length].key
+}
+
+function setCycle(on: boolean) {
+  cycle.value = on
+  clearInterval(cycleTimer)
+  if (on) {
+    focus.value = tiles.value[0]?.key ?? null
+    cycleTimer = window.setInterval(() => { if (props.active) nextCamera() }, 10000)
+  } else {
+    focus.value = null
+  }
+}
+
+/** Zoom button / double-click: leaving the one-camera view also stops the cycle. */
+function toggleFocus(t: Tile) {
+  if (focus.value) { if (cycle.value) setCycle(false); else focus.value = null }
+  else focus.value = t.key
+}
+
 function failed(t: Tile) {
   // try the stream again in 10 s (printer rebooting, camera starting)
   setTimeout(() => { broken.value[t.key] = Date.now() }, 10000)
@@ -83,10 +108,18 @@ onMounted(() => {
   window.addEventListener('keydown', onKey)
 })
 onUnmounted(() => {
-  clearInterval(listTimer); clearInterval(snapTimer)
+  clearInterval(listTimer); clearInterval(snapTimer); clearInterval(cycleTimer)
   window.removeEventListener('keydown', onKey)
 })
-function onKey(e: KeyboardEvent) { if (e.key === 'Escape') focus.value = null }
+function onKey(e: KeyboardEvent) {
+  if (e.key !== 'Escape' || !props.active) return
+  if (cycle.value) setCycle(false); else focus.value = null
+}
+
+// camera list reloaded while cycling and the shown camera went away: start again at camera 1
+watch(tiles, () => {
+  if (cycle.value && !tiles.value.some((t) => t.key === focus.value)) focus.value = tiles.value[0]?.key ?? null
+})
 
 watch(() => hub.printers.map((p) => p.id + p.moonraker + p.name).join(), load)
 </script>
@@ -99,7 +132,7 @@ watch(() => hub.printers.map((p) => p.id + p.moonraker + p.name).join(), load)
       <template v-else>None of your printers has a camera set up in Moonraker.</template>
     </div>
     <div v-else class="grid" :style="{ gridTemplateColumns: `repeat(${cols}, 1fr)`, gridTemplateRows: `repeat(${rows}, 1fr)` }">
-      <div v-for="t in shown" :key="t.key" class="tile" @dblclick="focus = focus ? null : t.key">
+      <div v-for="t in shown" :key="t.key" class="tile" @dblclick="toggleFocus(t)">
         <div class="media">
           <iframe v-if="kind(t.cam) === 'page'" :src="t.cam.stream_url" allow="autoplay; fullscreen" />
           <img v-else :src="src(t)" :style="{ transform: transform(t.cam) }" @error="failed(t)" />
@@ -109,9 +142,12 @@ watch(() => hub.printers.map((p) => p.id + p.moonraker + p.name).join(), load)
           <span v-if="t.cam.name && tiles.filter((x) => x.printerId === t.printerId).length > 1" class="faint">{{ t.cam.name }}</span>
           <span class="chip" :class="stateText(hub.status[t.printerId]).cls">{{ stateText(hub.status[t.printerId]).text }}</span>
         </div>
-        <button class="zoom" :title="focus ? 'Back to all cameras (Esc)' : 'Just this camera'" @click.stop="focus = focus ? null : t.key">{{ focus ? '&#x2715;' : '&#x26F6;' }}</button>
+        <button class="zoom" :title="focus ? 'Back to all cameras (Esc)' : 'Just this camera'" @click.stop="toggleFocus(t)">{{ focus ? '&#x2715;' : '&#x26F6;' }}</button>
       </div>
     </div>
+    <label v-if="tiles.length" class="cycle" title="Show each camera full size in turn, 10 s each">
+      <input type="checkbox" :checked="cycle" @change="setCycle(($event.target as HTMLInputElement).checked)" /> Cycle
+    </label>
     <button class="refresh" title="Look for cameras again" @click="load">&#x21bb;</button>
   </div>
 </template>
@@ -131,6 +167,12 @@ watch(() => hub.printers.map((p) => p.id + p.moonraker + p.name).join(), load)
 .tile:hover .zoom { opacity: 1; }
 .refresh { position: absolute; right: 12px; bottom: 12px; opacity: .6; }
 .refresh:hover { opacity: 1; }
+.cycle {
+  position: absolute; left: 12px; bottom: 12px; display: flex; gap: 6px; align-items: center;
+  background: rgba(0, 0, 0, .55); padding: 5px 10px; border-radius: 6px; font-size: 13px;
+  opacity: .7; cursor: pointer; user-select: none;
+}
+.cycle:hover { opacity: 1; }
 .empty { height: 100%; display: flex; align-items: center; justify-content: center; color: #8a93a3; }
 .faint { color: #9aa3b2; }
 </style>
